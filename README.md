@@ -20,8 +20,11 @@
 
 - **`名字.txt`** —— 一行一条，`[时间] 谁说的：内容`，人能直接读。
 - **`名字.jsonl`** —— 一行一条结构化记录，方便再喂给别的程序 / AI。
+- **`files/名字/`** —— 这个会话里的图片、语音、视频、文件本体，按消息 id 命名，jsonl 里每条消息的 `files` 字段指向它们。
 
-图片、语音、视频、链接会标成 `[图片]` `[语音]` `[链接] 标题 网址` 这样的占位（MVP 先不导出媒体文件本体，见[路线图](#路线图)）。
+`--all` 一次导全部时，只写一个自包含的 `all_chats.jsonl`：每行一条消息，带 `chat_name` / `chat_wxid`，附件的原始字节以 base64 直接嵌在 `files[].data` 里（另有 `name` / `mime` / `size`），不再落盘。要改成落盘加 `--no-embed`；反过来单人导出想嵌入加 `--embed`。
+
+链接、小程序等会标成 `[链接] 标题 网址` 这样的占位；表情包（贴图）在备份里只有 URL 没有文件，导不出来。
 
 **只支持 iPhone。** 安卓 / Windows 微信用户，直接用成熟的 [WeChatMsg（留痕）](https://github.com/LC044/WeChatMsg)，别在这重复造轮子。
 
@@ -80,8 +83,12 @@ python wechat_export.py extract --password 你的备份加密密码
 ✓ 密码正确，备份已解锁
 ● 备份里有微信文件 4128 个，正在导出数据库到 wechat_db …
 ✓ 完成：12 个数据库已解密到 wechat_db
+● 正在导出图片 / 语音 / 视频 / 文件本体（体积大，稍等）…
+✓ 媒体文件 440 个已解密
 下一步：python wechat_export.py list
 ```
+
+只想要文字、不要媒体的话加 `--no-media`，快很多。
 
 ### 第 2 步：看看有哪些联系人，挑出你要导的
 
@@ -107,7 +114,7 @@ python wechat_export.py list
 ```bash
 python wechat_export.py export --name 张三        # 按备注/昵称导某个人
 python wechat_export.py export --wxid wxid_xxx     # 按 wxid 精确导
-python wechat_export.py export --all               # 导出所有人（跳过消息很少的）
+python wechat_export.py export --all               # 导出所有会话，合并成一个 all_chats.jsonl
 ```
 
 预期输出：
@@ -116,7 +123,24 @@ python wechat_export.py export --all               # 导出所有人（跳过消
 ✓ 张三：6791 条  →  张三.txt / 张三.jsonl
 ```
 
-导出的文件在 `out/` 目录里。
+`--all` 的输出：
+
+```
+✓ 张三：6791 条
+✓ 某某群：512 条
+…
+✓ 合并：30 个会话 / 3721 条  →  out/all_chats.jsonl
+✓ 媒体文件 316 个已以 base64 嵌入（files[].data），jsonl 大小 103 MB
+```
+
+导出的文件在 `out/` 目录里。`--min-msgs N` 跳过少于 N 条的会话；`--no-files` 只导文字不带附件；`--embed` / `--no-embed` 决定附件是嵌进 jsonl 还是落盘到 `files/`。
+
+### 附件说明
+
+- **图片** `files/名字/<id>.jpg`。备份里很多图只留了缩略图（微信自己清的），这时照样导，jsonl 里标 `"thumbnail_only": true`。少数新图是微信私有的 `wxgf` 格式（文件头 `wxgf`），普通看图软件打不开，按 `.wxgf` 原样导出。
+- **语音** `files/名字/<id>.silk`。微信语音是 SILK v3 编码，播放要先转码（如 [silk-v3-decoder](https://github.com/kn007/silk-v3-decoder)）。微信已经转过文字的，文字直接写进 `text`（`[语音] 内容`）和 `voice_text` 字段。
+- **视频** `files/名字/<id>.mp4`，只有封面时导封面并标 `thumbnail_only`。
+- **文件** `files/名字/<id>.pdf` 之类。文件消息本身被微信用私有字典 zstd 压缩（见常见问题），所以原文件名取不到，只能按消息 id 命名。
 
 ---
 
@@ -138,7 +162,16 @@ python wechat_export.py export --all               # 导出所有人（跳过消
 ```json
 {"time": 1693571460, "date": "2023-09-01 20:31", "sender": "me", "name": "我", "type": 1, "text": "在吗"}
 {"time": 1693571520, "date": "2023-09-01 20:32", "sender": "other", "name": "张三", "type": 1, "text": "在的，怎么了"}
+{"id": 1102, "time": 1693571588, "date": "2023-09-01 20:33", "sender": "other", "name": "张三", "type": 3, "text": "[图片]", "files": ["files/张三/1102.jpg"]}
 ```
+
+`--all`（或 `--embed`）时 `files` 里是字节本体：
+
+```json
+"files": [{"name": "1102.jpg", "mime": "image/jpeg", "size": 215984, "data": "/9j/4AAQSkZJRg…"}]
+```
+
+群聊里每条消息的 `name` 是真实发送者（备注 / 昵称，查不到就 wxid），另有 `sender_wxid` 字段。
 
 ---
 
@@ -159,9 +192,11 @@ python wechat_export.py export --all               # 导出所有人（跳过消
 
 ## 路线图
 
-- [ ] 导出图片 / 语音 / 视频文件本体，生成图文内嵌的 HTML 聊天记录
-- [ ] 语音消息（`.aud`，SILK 编码）本地转文字塞回时间线
-- [ ] 群聊成员名字还原
+- [x] 导出图片 / 语音 / 视频 / 文件本体
+- [x] 群聊成员名字还原
+- [ ] 生成图文内嵌的 HTML 聊天记录
+- [ ] 语音消息（SILK 编码）本地转 mp3 / 转文字
+- [ ] 表情包（备份里只有 URL，需要另想办法）
 - [ ] 还原 `[未解码的长消息]`（需要微信私有 zstd 字典）
 
 ## 隐私

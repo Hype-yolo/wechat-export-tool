@@ -89,7 +89,7 @@ def _do_export(wxids, fmt):
             skipped.append(name)
             continue
         try:
-            engine._export_one(db, table, name, wxid, OUT_DIR, args)
+            engine._export_one(db, table, name, wxid, OUT_DIR, args, names, account)
         except Exception as e:  # noqa: BLE001
             skipped.append(f"{name}（{e}）")
             continue
